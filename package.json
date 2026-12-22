@@ -1,0 +1,12 @@
+{
+  "name": "naver-webtoon-uploader",
+  "version": "1.0.0",
+  "description": "네이버 웹툰 회차 업로드 도우미",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^33.0.0"
+  }
+}

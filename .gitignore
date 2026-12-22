@@ -1,0 +1,8 @@
+node_modules/
+
+# 이 PC에서만 쓰는 설정과 실행 기록
+config.json
+uploaded.json
+diagnose.json
+run.log
+episodes/
