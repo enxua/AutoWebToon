@@ -139,7 +139,7 @@ function register(ipcMain, ctx) {
   async function dump(name, extra) {
     try {
       const page = await inPage('nw.dump()');
-      fs.writeFileSync(path.join(__dirname, `diag-${name}.json`), JSON.stringify({ extra, page }, null, 2), 'utf8');
+      fs.writeFileSync(path.join(ctx.dataDir, `diag-${name}.json`), JSON.stringify({ extra, page }, null, 2), 'utf8');
     } catch {}
   }
 

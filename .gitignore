@@ -1,4 +1,5 @@
 node_modules/
+dist/
 
 # 이 PC에서만 쓰는 설정과 실행 기록
 config.json
