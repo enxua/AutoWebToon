@@ -4,5 +4,7 @@ node_modules/
 config.json
 uploaded.json
 diagnose.json
+diag-*.json
+visited.json
 run.log
 episodes/
