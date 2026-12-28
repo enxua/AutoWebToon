@@ -367,7 +367,9 @@ function register(ipcMain, ctx) {
     if (ctx.isBusy()) return { ok: false, error: '이미 다른 작업이 진행 중입니다.' };
     const items = plan(from, to || from, start, times());
     if (items.length === 0) return { ok: false, error: '회차 범위와 시작 일시를 확인해 주세요.' };
-    if (!getConfig().autoSubmit) {
+    const auto = !!getConfig().autoSubmit;
+    // 한 회차만이면 자동 등록을 꺼 둔 채로도 입력까지 해 볼 수 있다.
+    if (!auto && items.length > 1) {
       return { ok: false, error: '여러 회차를 이어서 예약하려면 "등록 버튼까지 자동으로 누르기"를 켜야 합니다.' };
     }
     for (const it of items) {
@@ -391,11 +393,14 @@ function register(ipcMain, ctx) {
           author: ep.author,
           schedule: it.at
         });
+        if (!auto) break;
         if (!r || !r.registered) throw new Error(`${it.number}화 등록이 끝났는지 확인되지 않아 멈췄습니다.`);
         finished.push(it.number);
         await sleep(2000);
       }
-      log(`${items[0].number}~${items[items.length - 1].number}화 예약 등록을 모두 마쳤습니다.`, 'done');
+      if (auto && items.length > 1) {
+        log(`${items[0].number}~${items[items.length - 1].number}화 예약 등록을 모두 마쳤습니다.`, 'done');
+      }
       return { ok: true, finished };
     } catch (err) {
       log(err.message, 'error');
