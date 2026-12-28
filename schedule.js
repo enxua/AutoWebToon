@@ -338,10 +338,15 @@ function register(ipcMain, ctx) {
       }
       await saveDiag('time-open');
       if (await run(pSpin, { index: 0 })) {
-        // 숫자칸 + 증가/감소 버튼 형태: 오전/오후를 고르고, 값이 맞을 때까지 버튼을 누른다.
-        const apm = await run(pApm, { text: wantApm });
-        if (!apm) await fail('오전/오후 버튼을 찾지 못했습니다.');
-        if (!apm.pressed) await click(apm.pos);
+        // 숫자칸 + 증가/감소 버튼 형태. 시를 12 너머로 넘기면 오전/오후가 같이 뒤집히므로
+        // 시·분을 먼저 맞추고 오전/오후는 맨 마지막에 고른다.
+        const pickApm = async () => {
+          const apm = await run(pApm, { text: wantApm });
+          if (!apm) await fail('오전/오후 버튼을 찾지 못했습니다.');
+          if (!apm.pressed) await click(apm.pos);
+        };
+        // 처음에는 시간이 비어 있어(--:--) 한 번 눌러 값을 만든다.
+        await pickApm();
         const spin = async (index, target, mod, label) => {
           let stuck = 0;
           for (let i = 0; i < 70; i++) {
@@ -356,8 +361,11 @@ function register(ipcMain, ctx) {
           }
           await fail('예약 ' + label + ' 을(를) ' + target + ' 로 맞추지 못했습니다.');
         };
-        await spin(0, hh % 12 || 12, 12, '시');
-        await spin(1, mi, 60, '분');
+        for (let round = 0; round < 3 && !timeOk(await run(pPickerState)); round++) {
+          await spin(0, hh % 12 || 12, 12, '시');
+          await spin(1, mi, 60, '분');
+          await pickApm();
+        }
       } else {
         for (const want of ['apm', 'hour', 'minute']) {
           const step = await run(pTimeStep, { want, h: hh, m: mi });
