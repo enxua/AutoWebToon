@@ -156,6 +156,36 @@ function pDateStep({ y, m, d }) {
   return { act: 'nav', pos: center(nav) };
 }
 
+// 시간 선택의 시(0번)·분(1번) 숫자칸: 현재 값과 증가/감소 버튼 위치
+function pSpin({ index }) {
+  const center = (el) => {
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
+  const item = document.querySelectorAll('[class*="FormPicker__time_item"]')[index];
+  if (!item) return null;
+  const input = item.querySelector('input');
+  const up = item.querySelector('[class*="button_up"]');
+  const down = item.querySelector('[class*="button_down"]');
+  if (!input || !up || !down) return null;
+  return { value: parseInt(input.value, 10), up: center(up), down: center(down) };
+}
+
+// 오전/오후 버튼. 이미 눌려 있으면 pressed: true
+function pApm({ text }) {
+  const btn = [...document.querySelectorAll('[class*="FormPicker__button_time"]')].find(
+    (b) => (b.textContent || '').trim() === text
+  );
+  if (!btn) return null;
+  btn.scrollIntoView({ block: 'center' });
+  const r = btn.getBoundingClientRect();
+  return {
+    pressed: btn.getAttribute('aria-pressed') === 'true',
+    pos: { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }
+  };
+}
+
 // 시간 선택 목록에서 눌러야 할 항목의 위치를 돌려준다. want: 'open' | 'apm' | 'hour' | 'minute' | 'confirm'
 function pTimeStep({ want, h, m }) {
   const clean = (s) => (s || '').replace(/\s+/g, '').trim();
@@ -307,11 +337,34 @@ function register(ipcMain, ctx) {
         await sleep(300);
       }
       await saveDiag('time-open');
-      for (const want of ['apm', 'hour', 'minute']) {
-        const step = await run(pTimeStep, { want, h: hh, m: mi });
-        if (!step || step.missing) await fail('예약 시간 목록에서 항목을 찾지 못했습니다.', { want, step });
-        if (step.skip) continue;
-        await click(step.pos);
+      if (await run(pSpin, { index: 0 })) {
+        // 숫자칸 + 증가/감소 버튼 형태: 오전/오후를 고르고, 값이 맞을 때까지 버튼을 누른다.
+        const apm = await run(pApm, { text: wantApm });
+        if (!apm) await fail('오전/오후 버튼을 찾지 못했습니다.');
+        if (!apm.pressed) await click(apm.pos);
+        const spin = async (index, target, mod, label) => {
+          let stuck = 0;
+          for (let i = 0; i < 70; i++) {
+            const st = await run(pSpin, { index });
+            if (!st) await fail('예약 ' + label + ' 입력칸을 찾지 못했습니다.');
+            if (st.value % mod === target % mod) return;
+            const ahead = (((target - st.value) % mod) + mod) % mod;
+            await click(ahead <= mod / 2 ? st.up : st.down);
+            const after = await run(pSpin, { index });
+            stuck = after && after.value === st.value ? stuck + 1 : 0;
+            if (stuck >= 3) await fail('예약 ' + label + ' 값이 바뀌지 않습니다.', { index, value: st.value });
+          }
+          await fail('예약 ' + label + ' 을(를) ' + target + ' 로 맞추지 못했습니다.');
+        };
+        await spin(0, hh % 12 || 12, 12, '시');
+        await spin(1, mi, 60, '분');
+      } else {
+        for (const want of ['apm', 'hour', 'minute']) {
+          const step = await run(pTimeStep, { want, h: hh, m: mi });
+          if (!step || step.missing) await fail('예약 시간 목록에서 항목을 찾지 못했습니다.', { want, step });
+          if (step.skip) continue;
+          await click(step.pos);
+        }
       }
       if (!timeOk(await run(pPickerState))) {
         const ok = await run(pTimeStep, { want: 'confirm', h: hh, m: mi });
