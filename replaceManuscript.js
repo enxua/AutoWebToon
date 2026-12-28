@@ -14,79 +14,6 @@ function pQuietDialogs() {
   return true;
 }
 
-// 회차 목록에서 번호가 맞는 줄을 찾아 표시한다.
-function pFindRow({ number }) {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const visible = (el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0;
-  };
-  document.querySelectorAll('[data-nw-row]').forEach((e) => e.removeAttribute('data-nw-row'));
-  const rows = [...document.querySelectorAll('tbody tr, [role=row], ul > li')].filter(
-    (r) => visible(r) && r.children.length >= 3
-  );
-  const info = [];
-  let hit = null;
-  for (const row of rows) {
-    const cells = [...row.children].map((c) => clean(c.textContent).slice(0, 40));
-    const first = cells.slice(0, 2).find((c) => /^\d+$/.test(c));
-    if (!first) continue;
-    const controls = [...row.querySelectorAll('a[href], button')].map((el) => ({
-      tag: el.tagName.toLowerCase(),
-      text: clean(el.textContent).slice(0, 30),
-      href: el.getAttribute('href') || '',
-      cls: clean(el.className && el.className.toString()).slice(0, 60)
-    }));
-    info.push({ no: first, cells, controls });
-    if (!hit && Number(first) === Number(number)) {
-      hit = row;
-      row.setAttribute('data-nw-row', '1');
-    }
-  }
-  const pager = [...document.querySelectorAll('a, button')]
-    .filter(visible)
-    .map((el) => clean(el.textContent))
-    .filter((t) => /^\d{1,2}$/.test(t));
-  return { found: !!hit, rows: info, pager, url: location.href };
-}
-
-// 표시해 둔 줄에서 수정 화면으로 가는 버튼의 위치를 돌려준다.
-function pEditControl() {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const row = document.querySelector('[data-nw-row]');
-  if (!row) return null;
-  const els = [...row.querySelectorAll('a[href], button')];
-  const text = (el) => clean(el.textContent);
-  const el =
-    els.find((e) => text(e) === '수정') ||
-    els.find((e) => /edit|modify|update/i.test(e.getAttribute('href') || '')) ||
-    els.find((e) => text(e) === '수정하기' || e.getAttribute('aria-label') === '수정') ||
-    els.find((e) => e.tagName === 'A' && /article/.test(e.getAttribute('href') || '') && text(e)) ||
-    null;
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center' });
-  const r = el.getBoundingClientRect();
-  return {
-    x: Math.round(r.left + r.width / 2),
-    y: Math.round(r.top + r.height / 2),
-    text: text(el),
-    href: el.getAttribute('href') || ''
-  };
-}
-
-function pPagerControl({ page }) {
-  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
-  const list = [...document.querySelectorAll('a, button')].filter((el) => {
-    const r = el.getBoundingClientRect();
-    return r.width > 0 && r.height > 0 && clean(el.textContent) === String(page);
-  });
-  const el = list.find((e) => /agin/i.test((e.closest('[class*="agin"]') || {}).className || '')) || list[list.length - 1];
-  if (!el) return null;
-  el.scrollIntoView({ block: 'center' });
-  const r = el.getBoundingClientRect();
-  return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
-}
-
 // 수정 화면 상태: 회차 번호, 회차명, 원고 장수
 function pFormInfo({ itemSel }) {
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
@@ -140,7 +67,10 @@ function pDeleteRect({ itemSel }) {
   let box = anchor ? anchor.parentElement : null;
   let btn = null;
   for (let i = 0; i < 8 && box && !btn; i++, box = box.parentElement) {
-    btn = [...box.querySelectorAll('button')].find((b) => visible(b) && clean(b.textContent) === '삭제');
+    const inside = [...box.querySelectorAll('button')];
+    // 저장·취소가 함께 들어오는 범위면 회차 삭제 버튼이 섞이므로 거기서 멈춘다.
+    if (inside.some((b) => ['저장', '취소'].includes(clean(b.textContent)))) break;
+    btn = inside.find((b) => visible(b) && clean(b.textContent) === '삭제');
   }
   if (!btn) return null;
   btn.scrollIntoView({ block: 'center' });
@@ -148,24 +78,15 @@ function pDeleteRect({ itemSel }) {
   return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
 }
 
-// 화면 맨 아래 "취소" 옆의 저장 버튼
+// 화면 맨 아래의 저장 버튼. 글자가 정확히 "저장"인 것만 고른다.
+// 바로 옆의 "삭제"는 회차 자체를 지우는 버튼이라 절대 고르지 않는다.
 function pSaveRect() {
   const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
   const visible = (el) => {
     const r = el.getBoundingClientRect();
     return r.width > 0 && r.height > 0;
   };
-  const buttons = [...document.querySelectorAll('button')].filter(visible);
-  const cancels = buttons.filter((b) => clean(b.textContent) === '취소');
-  let el = null;
-  const cancel = cancels[cancels.length - 1];
-  if (cancel && cancel.parentElement) {
-    el = [...cancel.parentElement.querySelectorAll('button')].find((b) => b !== cancel && visible(b)) || null;
-  }
-  if (!el) {
-    const names = ['수정', '저장', '등록', '수정하기'];
-    el = buttons.filter((b) => names.includes(clean(b.textContent))).pop() || null;
-  }
+  const el = [...document.querySelectorAll('button')].filter((b) => visible(b) && clean(b.textContent) === '저장').pop();
   if (!el) return null;
   el.scrollIntoView({ block: 'center' });
   const r = el.getBoundingClientRect();
@@ -234,37 +155,12 @@ function register(ipcMain, ctx) {
   }
 
   async function openEditForm(number, cfg) {
-    const listUrl = cfg.manageUrl.replace('{titleId}', cfg.titleId);
-    await loadUrl(listUrl);
+    const tpl = cfg.editUrl || 'https://comic.naver.com/creators/manage/article/edit?titleId={titleId}&no={no}';
+    await loadUrl(tpl.replace('{titleId}', cfg.titleId).replace('{no}', String(number)));
     if (/nid\.naver\.com/.test(ctx.guest().getURL())) {
       throw new Error('네이버 로그인이 필요합니다. 오른쪽 화면에서 로그인한 뒤 다시 눌러 주세요.');
     }
-
-    let scan = null;
-    for (let page = 1; page <= 6; page++) {
-      scan = await poll(pFindRow, { number }, (s) => s.rows.length > 0, 10000);
-      if (!scan) scan = await run(pFindRow, { number });
-      if (scan.found) break;
-      const next = await run(pPagerControl, { page: page + 1 });
-      if (!next) break;
-      await click(next);
-      await sleep(1500);
-    }
-    await dump('replace-list', scan);
-    if (!scan || !scan.found) {
-      throw new Error(`회차 목록에서 ${number}화를 찾지 못했습니다. (diag-replace-list.json 저장)`);
-    }
-
-    const ctl = await run(pEditControl);
-    if (!ctl) throw new Error(`${number}화 줄에서 수정 버튼을 찾지 못했습니다. (diag-replace-list.json 저장)`);
-    await click(ctl);
-
-    const form = await poll(
-      pFormInfo,
-      { itemSel: ITEM_SEL },
-      (f) => f.hasFileInput && f.url !== scan.url && f.items > 0,
-      20000
-    );
+    const form = await poll(pFormInfo, { itemSel: ITEM_SEL }, (f) => f.hasFileInput && f.items > 0 && !!f.subtitle, 20000);
     if (!form) {
       await dump('replace-form', await run(pFormInfo, { itemSel: ITEM_SEL }).catch(() => null));
       throw new Error(`${number}화 수정 화면이 열리지 않았거나 기존 원고가 보이지 않습니다. (diag-replace-form.json 저장)`);
@@ -360,6 +256,7 @@ function register(ipcMain, ctx) {
 
     const save = await run(pSaveRect);
     if (!save) throw new Error('저장 버튼을 찾지 못했습니다.');
+    if (save.text !== '저장') throw new Error('저장 버튼이 아닌 것이 잡혀 중단했습니다: ' + save.text);
     if (save.disabled) throw new Error(`저장 버튼("${save.text}")이 비활성 상태입니다.`);
     const editUrl = ctx.guest().getURL();
     await click(save);
