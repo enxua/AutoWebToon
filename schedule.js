@@ -109,25 +109,119 @@ function pProbe() {
   return { found: true, checked: radio.checked, text: clean(box.textContent).slice(0, 300), controls, html: box.outerHTML.slice(0, 12000) };
 }
 
-// 표준 날짜/시간 입력란이면 값을 직접 넣는다.
-function pFillNative({ date, time }) {
-  const radio = document.getElementById('WAIT');
-  let box = radio ? radio.parentElement : null;
-  while (box && !(box.querySelector('#SERVICE') && box.querySelector('#ELIMINATE'))) box = box.parentElement;
-  for (let i = 0; i < 2 && box && box.parentElement; i++) box = box.parentElement;
-  if (!box) return { ok: false, why: 'no-box' };
-  const set = (el, v) => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v);
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return el.value === v;
+// 예약 입력란의 현재 표시값
+function pPickerState() {
+  const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
+  const d = document.querySelector('[class*="FormPicker__type_date"]');
+  const t = document.querySelector('[class*="FormPicker__type_time"]');
+  const content = document.querySelector('[class*="FormPicker__picker_content"]');
+  return {
+    date: d ? clean(d.textContent) : null,
+    apm: t ? clean((t.querySelector('[class*="apm"]') || {}).textContent) : null,
+    time: t ? clean((t.querySelector('[class*="time_text"]') || {}).textContent) : null,
+    dateOpen: d ? d.getAttribute('aria-pressed') === 'true' : false,
+    timeOpen: t ? t.getAttribute('aria-pressed') === 'true' : false,
+    html: content ? content.outerHTML.slice(0, 15000) : ''
   };
-  const dl = box.querySelector('input[type="datetime-local"]');
-  if (dl) return { ok: set(dl, `${date}T${time}`), how: 'datetime-local' };
-  const d = box.querySelector('input[type="date"]');
-  const t = box.querySelector('input[type="time"]');
-  if (d && t) return { ok: set(d, date) && set(t, time), how: 'date+time' };
-  return { ok: false, why: 'unknown-widget' };
+}
+
+// 달력에서 원하는 날짜로 가기 위해 지금 눌러야 할 것 하나를 돌려준다.
+function pDateStep({ y, m, d }) {
+  const center = (el) => {
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
+  const cal = document.querySelector('.react-calendar');
+  if (!cal || cal.getBoundingClientRect().height === 0) {
+    const btn = document.querySelector('[class*="FormPicker__type_date"]');
+    return btn ? { act: 'open', pos: center(btn) } : { act: 'fail', why: '날짜 버튼 없음' };
+  }
+  const abbr = cal.querySelector('abbr[aria-label="' + y + '년 ' + m + '월 ' + d + '일"]');
+  const tile = abbr ? abbr.closest('button') : null;
+  if (tile && !/neighboringMonth/.test(tile.className)) {
+    if (tile.disabled) return { act: 'fail', why: '고를 수 없는 날짜' };
+    return { act: 'pick', pos: center(tile) };
+  }
+  const cur = cal.querySelector(
+    '.react-calendar__month-view__days__day:not(.react-calendar__month-view__days__day--neighboringMonth) abbr'
+  );
+  const mm = cur ? (cur.getAttribute('aria-label') || '').match(/(\d+)년 (\d+)월/) : null;
+  if (!mm) return { act: 'fail', why: '달력의 연월을 읽지 못함' };
+  const later = y * 12 + m > +mm[1] * 12 + +mm[2];
+  const nav = cal.querySelector(
+    later ? '.react-calendar__navigation__next-button' : '.react-calendar__navigation__prev-button'
+  );
+  if (!nav || nav.disabled) return { act: 'fail', why: '달력을 더 넘길 수 없음' };
+  return { act: 'nav', pos: center(nav) };
+}
+
+// 시간 선택 목록에서 눌러야 할 항목의 위치를 돌려준다. want: 'open' | 'apm' | 'hour' | 'minute' | 'confirm'
+function pTimeStep({ want, h, m }) {
+  const clean = (s) => (s || '').replace(/\s+/g, '').trim();
+  const center = (el) => {
+    el.scrollIntoView({ block: 'center' });
+    const r = el.getBoundingClientRect();
+    return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+  };
+  const pad = (n) => String(n).padStart(2, '0');
+  if (want === 'open') {
+    const btn = document.querySelector('[class*="FormPicker__type_time"]');
+    return btn ? { pos: center(btn) } : null;
+  }
+  const box = document.querySelector('[class*="FormPicker__picker_content"]');
+  if (!box) return null;
+  const hit = (el) => el.closest('button, li, [role=option], label, a') || el;
+  const leaves = [...box.querySelectorAll('*')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    const t = clean(el.textContent);
+    return t.length > 0 && t.length <= 8 && ![...el.children].some((c) => clean(c.textContent) === t);
+  });
+  const h12 = h % 12 || 12;
+  const apmText = h < 12 ? '오전' : '오후';
+
+  if (want === 'confirm') {
+    const el = leaves.find((e) => ['확인', '적용', '선택', '완료'].includes(clean(e.textContent)));
+    return el ? { pos: center(hit(el)) } : null;
+  }
+
+  // "오전 09:00" 처럼 한 줄에 다 들어 있는 목록
+  const combined = leaves.filter((e) => /\d{1,2}:\d{2}$/.test(clean(e.textContent)));
+  if (combined.length >= 4) {
+    if (want !== 'hour') return { skip: true };
+    const wants = [apmText + pad(h12) + ':' + pad(m), apmText + h12 + ':' + pad(m), pad(h) + ':' + pad(m)];
+    const el = combined.find((e) => wants.includes(clean(e.textContent)));
+    return el ? { pos: center(hit(el)) } : { missing: 'time ' + wants[0] };
+  }
+
+  if (want === 'apm') {
+    const el =
+      leaves.find((e) => clean(e.textContent) === apmText) ||
+      leaves.find((e) => clean(e.textContent) === (h < 12 ? 'AM' : 'PM'));
+    return el ? { pos: center(hit(el)) } : { skip: true };
+  }
+
+  // 숫자 목록을 묶음(열)별로 나눈다. 앞의 묶음이 시, 뒤의 묶음이 분이다.
+  const nums = leaves.filter((e) => /^\d{1,2}(시|분)?$/.test(clean(e.textContent)));
+  const colOf = (el) =>
+    el.closest('ul, ol, [role=listbox], [class*="list"], [class*="column"], [class*="scroll"], [class*="wheel"]') ||
+    (el.parentElement && el.parentElement.parentElement) ||
+    el.parentElement;
+  const cols = [];
+  for (const el of nums) {
+    const c = colOf(el);
+    let g = cols.find((x) => x.c === c);
+    if (!g) cols.push((g = { c, items: [] }));
+    g.items.push({ el, v: parseInt(clean(el.textContent), 10) });
+  }
+  const real = cols.filter((g) => g.items.length >= 2);
+  const col = want === 'hour' ? real[0] : real[1];
+  if (!col) return want === 'minute' && m === 0 ? { skip: true } : { missing: want + ' 목록', cols: real.length };
+  let value = m;
+  if (want === 'hour') value = Math.max(...col.items.map((i) => i.v)) > 12 ? h : h12;
+  const item = col.items.find((i) => i.v === value);
+  return item ? { pos: center(hit(item.el)) } : { missing: want + ' ' + value };
 }
 
 // ---------- 등록 ----------
@@ -161,12 +255,77 @@ function register(ipcMain, ctx) {
     } catch {}
 
     const [date, time] = str.split('T');
-    const res = await run(pFillNative, { date, time: time.slice(0, 5) });
-    if (!res.ok) {
-      throw new Error(
-        '공개 예약은 골랐지만 일시 입력란의 형식을 아직 알지 못해 입력하지 못했습니다. 등록하지 않고 멈췄습니다. (diag-schedule.json 저장)'
+    const [yy, mo, dd] = date.split('-').map(Number);
+    const [hh, mi] = time.split(':').map(Number);
+    const click = async (pos) => {
+      const g = ctx.guest();
+      g.sendInputEvent({ type: 'mouseMove', x: pos.x, y: pos.y });
+      await sleep(40);
+      g.sendInputEvent({ type: 'mouseDown', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+      g.sendInputEvent({ type: 'mouseUp', x: pos.x, y: pos.y, button: 'left', clickCount: 1 });
+      await sleep(400);
+    };
+    const saveDiag = async (extra) => {
+      try {
+        const state = await run(pPickerState);
+        fs.writeFileSync(
+          path.join(ctx.dataDir, 'diag-schedule.json'),
+          JSON.stringify({ want: str, extra, state, probe }, null, 2),
+          'utf8'
+        );
+      } catch {}
+    };
+    const fail = async (msg, extra) => {
+      await saveDiag(extra);
+      throw new Error(msg + ' 등록하지 않고 멈췄습니다. (diag-schedule.json 저장)');
+    };
+
+    // 날짜: 달력을 넘겨 가며 해당 날짜를 누른다.
+    for (let i = 0; i < 20; i++) {
+      const st = await run(pPickerState);
+      if (st.date === date) break;
+      const step = await run(pDateStep, { y: yy, m: mo, d: dd });
+      if (!step || step.act === 'fail') {
+        await fail('예약 날짜를 고르지 못했습니다' + (step ? ' (' + step.why + ').' : '.'), step);
+      }
+      await click(step.pos);
+    }
+    if ((await run(pPickerState)).date !== date) await fail('예약 날짜가 ' + date + ' 로 바뀌지 않았습니다.');
+
+    // 시간: 오전/오후, 시, 분 순서로 누른다.
+    const wantApm = hh < 12 ? '오전' : '오후';
+    const wantTime = pad(hh % 12 || 12) + ':' + pad(mi);
+    const timeOk = (st) => {
+      if (!st.apm) return st.time === pad(hh) + ':' + pad(mi);
+      return st.time === wantTime && st.apm === wantApm;
+    };
+    if (!timeOk(await run(pPickerState))) {
+      if (!(await run(pPickerState)).timeOpen) {
+        const open = await run(pTimeStep, { want: 'open', h: hh, m: mi });
+        if (!open) await fail('예약 시간 버튼을 찾지 못했습니다.');
+        await click(open.pos);
+        await sleep(300);
+      }
+      await saveDiag('time-open');
+      for (const want of ['apm', 'hour', 'minute']) {
+        const step = await run(pTimeStep, { want, h: hh, m: mi });
+        if (!step || step.missing) await fail('예약 시간 목록에서 항목을 찾지 못했습니다.', { want, step });
+        if (step.skip) continue;
+        await click(step.pos);
+      }
+      if (!timeOk(await run(pPickerState))) {
+        const ok = await run(pTimeStep, { want: 'confirm', h: hh, m: mi });
+        if (ok && ok.pos) await click(ok.pos);
+      }
+    }
+    const final = await run(pPickerState);
+    if (final.date !== date || !timeOk(final)) {
+      await fail(
+        '예약 일시가 원하는 값과 다릅니다. (화면: ' + final.date + ' ' + (final.apm || '') + ' ' + final.time + ')',
+        'verify'
       );
     }
+    await saveDiag('done');
     log(`공개 예약: ${str.replace('T', ' ')}`);
   }
 
