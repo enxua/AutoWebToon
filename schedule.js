@@ -390,20 +390,26 @@ function register(ipcMain, ctx) {
     log(`공개 예약: ${str.replace('T', ' ')}`);
   }
 
+  // 작품 관리 목록 첫 쪽(최신순)에서 회차 줄을 읽는다.
+  async function scanList() {
+    const cfg = getConfig();
+    await loadUrl(cfg.manageUrl.replace('{titleId}', cfg.titleId));
+    let rows = [];
+    for (let i = 0; i < 20 && rows.length === 0; i++) {
+      rows = await run(pScanList).catch(() => []);
+      if (rows.length === 0) await sleep(500);
+    }
+    return rows;
+  }
+
   ipcMain.handle('schedule:plan', (_e, { from, to, start }) => plan(from, to || from, start, times()));
 
   // 작품 관리 목록을 읽어 다음에 올릴 회차와 다음 예약 시각을 알려 준다.
   ipcMain.handle('schedule:next', async () => {
     if (!ctx.guest()) return { ok: false, error: '웹 화면이 아직 준비되지 않았습니다.' };
     if (ctx.isBusy()) return { ok: false, error: '이미 다른 작업이 진행 중입니다.' };
-    const cfg = getConfig();
     try {
-      await loadUrl(cfg.manageUrl.replace('{titleId}', cfg.titleId));
-      let rows = [];
-      for (let i = 0; i < 20 && rows.length === 0; i++) {
-        rows = await run(pScanList).catch(() => []);
-        if (rows.length === 0) await sleep(500);
-      }
+      const rows = await scanList();
       if (rows.length === 0) return { ok: false, error: '회차 목록을 읽지 못했습니다. 로그인 상태를 확인해 주세요.' };
       const lastNo = Math.max(...rows.map((r) => r.number));
       const dates = rows.map((r) => parseLocal(r.when)).filter(Boolean);
@@ -446,6 +452,16 @@ function register(ipcMain, ctx) {
       for (const it of items) {
         if (stop) throw new Error(`중지했습니다. ${it.number}화부터 남았습니다.`);
         const ep = loadEpisode(it.number);
+        // 네이버는 회차 번호를 순서대로 자동 부여한다. 이미 올라간 마지막 회차가 바로 앞 번호가
+        // 아니면 다른 번호로 등록되므로, 매 회차 전에 목록을 확인하고 어긋나면 멈춘다.
+        const rows = await scanList();
+        if (rows.length === 0) throw new Error('회차 목록을 읽지 못해 멈췄습니다. 로그인 상태를 확인해 주세요.');
+        const lastNo = Math.max(...rows.map((r) => r.number));
+        if (lastNo !== it.number - 1) {
+          throw new Error(
+            `네이버에 올라간 마지막 회차가 ${lastNo}화입니다. ${it.number}화를 올리면 번호가 어긋나므로 멈췄습니다.`
+          );
+        }
         log(`--- ${it.number}화 예약 등록 시작 (${it.at.replace('T', ' ')})`);
         const r = await ctx.runUpload({
           number: it.number,
