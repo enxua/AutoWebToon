@@ -471,6 +471,17 @@ function register(ipcMain, ctx) {
           schedule: it.at
         });
         if (!auto) break;
+        if (!r || !r.registered) {
+          const check = await scanList();
+          const now = check.length ? Math.max(...check.map((x) => x.number)) : 0;
+          if (now === it.number) {
+            log(`${it.number}화는 목록에서 등록된 것을 확인했습니다.`);
+            ctx.markStatus(it.number, `예약 등록 (${it.at.replace('T', ' ')})`);
+            finished.push(it.number);
+            await sleep(2000);
+            continue;
+          }
+        }
         if (!r || !r.registered) throw new Error(`${it.number}화 등록이 끝났는지 확인되지 않아 멈췄습니다.`);
         finished.push(it.number);
         await sleep(2000);
